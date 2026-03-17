@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bio-Gauntlet: The Great Journey</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #1a0505;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        #game-container {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 400px;
+            padding: 10px;
+        }
+
+        h1 {
+            margin: 0 0 10px 0;
+            font-size: 1.5rem;
+            letter-spacing: 2px;
+            color: #ff99bb;
+            text-shadow: 0 0 10px rgba(255, 100, 150, 0.5);
+        }
+
+        canvas {
+            border: 4px solid #4a0011;
+            border-radius: 8px;
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.5);
+            background-color: #2b000a;
+            cursor: pointer;
+            max-width: 100%;
+            height: auto;
+            display: block;
+        }
+
+        .controls-hint {
+            margin-top: 10px;
+            font-size: 0.9rem;
+            opacity: 0.7;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <h1>BIO-GAUNTLET</h1>
+        <canvas id="gameCanvas"></canvas>
+        <div class="controls-hint">Press SPACE or TAP to Swim</div>
+    </div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    canvas.width = 400;
+    canvas.height = 600;
+
+    const GRAVITY = 0.22;
+    const JUMP = -4.8;
+    const PIPE_SPEED = 2.8;
+    const PIPE_GAP = 180; 
+    const PIPE_WIDTH = 75;
+    const WIN_SCORE = 10; 
+
+    let score = 0;
+    let frameCount = 0;
+    let gameOver = false;
+    let gameWon = false;
+    let gameStarted = false;
+
+    let pipes = [];
+    let particles = [];
+    let egg = null;
+
+    const sperm = {
+        x: 60,
+        y: 300,
+        velocity: 0,
+        radius: 7,
+        tailPhase: 0,
+        
+        draw() {
+            // Thick White Liquid Trail
+            if (gameStarted && !gameOver && !gameWon) {
+                for (let i = 0; i < 3; i++) {
+                    particles.push({
+                        x: this.x - 15,
+                        y: this.y + Math.sin(this.tailPhase) * 5,
+                        vx: -Math.random() * 2 - 1,
+                        vy: (Math.random() - 0.5) * 1.5,
+                        life: 1.0,
+                        size: Math.random() * 6 + 2
+                    });
+                }
+            }
+
+            ctx.save();
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = "white";
+            ctx.fillStyle = "white";
+            
+            // Head
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            // Tail
+            ctx.beginPath();
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+            ctx.lineWidth = 3.5;
+            ctx.lineCap = "round";
+            ctx.moveTo(this.x, this.y);
+            for (let i = 0; i < 25; i++) {
+                let tx = this.x - i * 2.5;
+                let ty = this.y + Math.sin(this.tailPhase + i * 0.4) * (i * 0.8);
+                ctx.lineTo(tx, ty);
+            }
+            ctx.stroke();
+            this.tailPhase += 0.35;
+        },
+
+        update() {
+            if (!gameStarted) {
+                this.y = 300 + Math.sin(frameCount * 0.05) * 10;
+                return;
+            }
+            this.velocity += GRAVITY;
+            this.y += this.velocity;
+            
+            if (this.y + this.radius > canvas.height || this.y - this.radius < 0) {
+                endGame(false);
+            }
+        }
+    };
+
+    function drawBackgroundFluid() {
+        // Deep Background
+        ctx.fillStyle = "#2b000a";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // THE "BEHIND WALL" WHITE LAYER
+        // Translucent, hazy white liquid drifting in the back
+        ctx.save();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
+        for (let i = 0; i < 5; i++) {
+            let xPos = (frameCount * 0.3 + i * 160) % (canvas.width + 400) - 200;
+            let yPos = (i * 130) % canvas.height;
+            ctx.beginPath();
+            ctx.arc(xPos, yPos, 150 + Math.sin(frameCount * 0.02) * 20, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+
+    function spawnPipe() {
+        const padding = 80; 
+        const height = Math.floor(Math.random() * (canvas.height - PIPE_GAP - (padding * 2))) + padding;
+        pipes.push({
+            x: canvas.width,
+            top: height,
+            passed: false,
+            phaseOffset: Math.random() * Math.PI * 2
+        });
+    }
+
+    function drawFleshWall(x, y, width, height, phase) {
+        const pulse = Math.sin(frameCount * 0.05 + phase) * 8;
+        const currentWidth = width + pulse;
+        const startX = x - pulse / 2;
+
+        const grad = ctx.createLinearGradient(startX, 0, startX + currentWidth, 0);
+        grad.addColorStop(0, "#3d000e");
+        grad.addColorStop(0.2, "#8b0022");
+        grad.addColorStop(0.5, "#ff99bb"); // Glossy Highlight
+        grad.addColorStop(0.8, "#8b0022");
+        grad.addColorStop(1, "#3d000e");
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(startX, y);
+        // Wavy fleshy edges
+        for (let i = 0; i <= height; i += 20) {
+            let wave = Math.sin(frameCount * 0.04 + i * 0.05) * 5;
+            ctx.lineTo(startX + currentWidth + wave, y + i);
+        }
+        for (let i = height; i >= 0; i -= 20) {
+            let wave = Math.sin(frameCount * 0.04 + i * 0.05 + Math.PI) * 5;
+            ctx.lineTo(startX + wave, y + i);
+        }
+        ctx.closePath();
+        ctx.fill();
+    }
+
+    function drawPipes() {
+        pipes.forEach(pipe => {
+            drawFleshWall(pipe.x, 0, PIPE_WIDTH, pipe.top, pipe.phaseOffset);
+            drawFleshWall(pipe.x, pipe.top + PIPE_GAP, PIPE_WIDTH, canvas.height - (pipe.top + PIPE_GAP), pipe.phaseOffset);
+        });
+    }
+
+    function updatePipes() {
+        if (!gameStarted) return;
+        pipes.forEach(pipe => {
+            pipe.x -= PIPE_SPEED;
+            if (sperm.x + 4 > pipe.x && sperm.x - 4 < pipe.x + PIPE_WIDTH && (sperm.y - 4 < pipe.top || sperm.y + 4 > pipe.top + PIPE_GAP)) {
+                endGame(false);
+            }
+            if (!pipe.passed && pipe.x + PIPE_WIDTH < sperm.x) {
+                score++;
+                pipe.passed = true;
+            }
+        });
+        if (pipes.length > 0 && pipes[0].x < -PIPE_WIDTH - 50) pipes.shift();
+    }
+
+    function updateAndDrawParticles() {
+        ctx.save();
+        for (let i = particles.length - 1; i >= 0; i--) {
+            let p = particles[i];
+            p.x += p.vx;
+            p.y += p.vy;
+            p.life -= 0.02;
+            if (p.life <= 0) {
+                particles.splice(i, 1);
+            } else {
+                ctx.fillStyle = `rgba(255, 255, 255, ${p.life})`;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        ctx.restore();
+    }
+
+    function updateAndDrawEgg() {
+        if (score >= WIN_SCORE && !egg) {
+            egg = { x: canvas.width + 100, y: canvas.height / 2, radius: 55 };
+        }
+        if (egg) {
+            egg.x -= PIPE_SPEED * 0.6;
+            ctx.save();
+            ctx.shadowBlur = 30;
+            ctx.shadowColor = "#ffb3d1";
+            ctx.fillStyle = "#ffe6f2";
+            ctx.beginPath();
+            ctx.arc(egg.x, egg.y, egg.radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#ff80bf";
+            ctx.beginPath();
+            ctx.arc(egg.x, egg.y, 20, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            const dist = Math.hypot(sperm.x - egg.x, sperm.y - egg.y);
+            if (dist < sperm.radius + egg.radius) endGame(true);
+        }
+    }
+
+    function drawUI() {
+        ctx.fillStyle = "white";
+        ctx.font = "bold 20px Arial";
+        ctx.textAlign = "left";
+        ctx.fillText(`DISTANCE: ${score} / ${WIN_SCORE}`, 25, 45);
+        if (!gameStarted && !gameOver && !gameWon) {
+            ctx.textAlign = "center";
+            ctx.font = "22px Arial";
+            ctx.fillText("READY TO SWIM?", canvas.width / 2, canvas.height / 2 + 60);
+        }
+    }
+
+    function endGame(isWin) {
+        if (isWin) gameWon = true;
+        else gameOver = true;
+    }
+
+    function resetGame() {
+        sperm.y = 300; sperm.velocity = 0;
+        pipes = []; particles = []; egg = null;
+        score = 0; frameCount = 0;
+        gameOver = false; gameWon = false; gameStarted = false;
+        loop();
+    }
+
+    function loop() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        drawBackgroundFluid();
+
+        if (gameStarted && !egg && frameCount % 95 === 0 && score < WIN_SCORE) spawnPipe();
+
+        updateAndDrawParticles();
+        sperm.update();
+        sperm.draw();
+        
+        if (score < WIN_SCORE || pipes.length > 0) {
+            updatePipes();
+            drawPipes();
+        }
+
+        updateAndDrawEgg();
+        drawUI();
+
+        if (gameOver || gameWon) {
+            ctx.fillStyle = gameOver ? "rgba(50, 0, 0, 0.85)" : "rgba(255, 192, 203, 0.9)";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = gameOver ? "white" : "#8b0042";
+            ctx.textAlign = "center";
+            ctx.font = "bold 24px Arial";
+            ctx.fillText(gameOver ? "CELL NEUTRALIZED" : "FERTILIZATION COMPLETE!", canvas.width / 2, canvas.height / 2);
+            ctx.font = "18px Arial";
+            ctx.fillText("TAP TO RESTART", canvas.width / 2, canvas.height / 2 + 50);
+            return;
+        }
+
+        frameCount++;
+        requestAnimationFrame(loop);
+    }
+
+    function handleInput() {
+        if (gameOver || gameWon) resetGame();
+        else { gameStarted = true; sperm.velocity = JUMP; }
+    }
+
+    window.addEventListener('keydown', (e) => { if (e.code === 'Space') handleInput(); });
+    canvas.addEventListener('mousedown', (e) => { e.preventDefault(); handleInput(); });
+    canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleInput(); }, {passive: false});
+
+    loop();
+</script>
+</body>
+</html>
